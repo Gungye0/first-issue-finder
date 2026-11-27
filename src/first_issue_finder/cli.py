@@ -27,12 +27,10 @@ def build_table(evals: list[Evaluation]) -> Table:
     table.add_column("Title", ratio=3)
     table.add_column("Score", justify="right")
     table.add_column("Why", ratio=3)
-    table.add_column("Dates", no_wrap=True)
     table.add_column("URL", overflow="fold", ratio=2)
     for e in evals:
         i = e.issue
-        dates = f"created {i.created_at:%Y-%m-%d}\nactive  {i.updated_at:%Y-%m-%d}"
-        table.add_row(f"#{i.number}", i.title, str(e.score), "\n".join(e.reasons), dates, i.url)
+        table.add_row(f"#{i.number}", i.title, str(e.score), "\n".join(e.reasons), i.url)
     return table
 
 
@@ -83,8 +81,10 @@ def find(
     except re.error as e:
         raise typer.BadParameter(f"invalid regex: {e}", param_hint="--claim-keyword")
 
-    candidates = limit * 3  # extra candidates because claimed ones get filtered out
     token = os.environ.get("GITHUB_TOKEN") or None
+    # With a token, rank a fixed pool so "top N" doesn't change with --limit. Without one,
+    # 60 requests/hour only allows a few extra candidates beyond the ones claimed issues use up.
+    candidates = max(limit * 3, 100) if token else limit * 3
     if not token:
         err.print(
             "[yellow]warning: GITHUB_TOKEN not set; GitHub allows only 60 requests/hour without it "
@@ -132,6 +132,11 @@ def find(
         typer.echo(json.dumps([to_dict(e) for e in shown], ensure_ascii=False, indent=2))
     elif shown:
         Console().print(build_table(shown))
+    elif not evals and not limited:
+        err.print(
+            f'No open issues labeled "{label}" without an assignee or linked PR. '
+            "Labels differ between repos (e.g. good-first-issue, E-easy); set the right one with --label."
+        )
     else:
         err.print("No matching issues found.")
 

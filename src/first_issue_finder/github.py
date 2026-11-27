@@ -14,10 +14,24 @@ API = "https://api.github.com"
 
 
 class RateLimitError(Exception):
-    def __init__(self, wait_seconds: int | None):
+    def __init__(self, wait_seconds: int, secondary: bool = False):
         self.wait_seconds = wait_seconds
-        mins = f"try again in {math.ceil(wait_seconds / 60)} min" if wait_seconds is not None else "try again later"
-        super().__init__(f"GitHub rate limit reached; {mins}.")
+        what = "secondary rate limit (too many requests in a short time)" if secondary else "rate limit reached"
+        super().__init__(f"GitHub {what}; try again in {max(1, math.ceil(wait_seconds / 60))} min.")
+
+
+def _rate_limit_wait(r: httpx.Response) -> int | None:
+    """Seconds to wait if `r` is a rate-limit response, else None."""
+    h = r.headers
+    if r.status_code not in (403, 429):
+        return None
+    if not (h.get("x-ratelimit-remaining") == "0" or "retry-after" in h or "rate limit" in r.text.lower()):
+        return None  # a plain 403, e.g. no access
+    if "retry-after" in h:
+        return int(h["retry-after"])
+    if h.get("x-ratelimit-remaining") == "0" and "x-ratelimit-reset" in h:
+        return max(0, int(h["x-ratelimit-reset"]) - int(time.time()))
+    return 60  # secondary limit without retry-after: GitHub docs say wait at least a minute
 
 
 def _ts(s: str) -> datetime:
@@ -68,19 +82,19 @@ class GitHubClient:
         self._http = httpx.Client(base_url=API, headers=headers, timeout=30, transport=transport)
 
     def _get(self, url: str, params: dict | None = None) -> httpx.Response:
-        r = self._http.get(url, params=params)
-        if r.status_code in (403, 429):
-            h = r.headers
-            if h.get("x-ratelimit-remaining") == "0" or "retry-after" in h or "rate limit" in r.text.lower():
-                if "retry-after" in h:
-                    wait = int(h["retry-after"])
-                elif "x-ratelimit-reset" in h:
-                    wait = max(0, int(h["x-ratelimit-reset"]) - int(time.time()))
-                else:
-                    wait = None
-                raise RateLimitError(wait)
-        r.raise_for_status()
-        return r
+        for attempt in (1, 2):
+            r = self._http.get(url, params=params)
+            wait = _rate_limit_wait(r)
+            if wait is None:
+                r.raise_for_status()
+                return r
+            secondary = r.headers.get("x-ratelimit-remaining") != "0"
+            # Short secondary-limit pauses are routine on bursts of timeline calls; wait them out once.
+            if attempt == 1 and secondary and wait <= 60:
+                time.sleep(wait)
+                continue
+            raise RateLimitError(wait, secondary)
+        raise AssertionError("unreachable")
 
     def close(self) -> None:
         self._http.close()

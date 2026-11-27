@@ -22,8 +22,9 @@ uv sync && uv run first-issue --help
 
 ### GitHub token (optional, recommended)
 
-Without a token GitHub allows 60 requests/hour per IP; one run uses about `2 + limit×3` requests
-(32 with defaults). With a token the limit is 5000/hour.
+Without a token GitHub allows 60 requests/hour per IP, and one run uses about `2 + limit×3` requests
+(32 with defaults). With a token the limit is 5000/hour, and each run checks up to 100 candidates
+(or `limit×3` if larger), so the top results don't change with `--limit`.
 
 1. GitHub → Settings → Developer settings → Personal access tokens → *Fine-grained tokens* → Generate.
 2. Repository access: *Public repositories (read-only)*. **No permissions need to be checked.**
@@ -55,7 +56,7 @@ first-issue find owner/repo --include-claimed --claim-keyword "\bdibs\b"
 1. **Search API** (1 request): `repo:O/R is:issue is:open label:"…" no:assignee -linked:pr`, which removes
    assigned issues and issues with a formally linked PR up front.
 2. **Search API** (1 request): number of PRs merged in the last 30 days (repo activity).
-3. **Timeline API** (1 request per candidate, up to `limit×3`): comments plus `cross-referenced` events,
+3. **Timeline API** (1 request per candidate: up to 100 with a token, `limit×3` without): comments plus `cross-referenced` events,
    which catch open PRs that only *mention* the issue.
 
 ### Score (lower is better)
@@ -84,7 +85,7 @@ Some projects (e.g. Apache Airflow) do not assign issues, so the comment heurist
 
 ### Output
 
-- **Table** (stdout): issue number, title, score, reasons (including who claimed it last and when), created and last-activity dates, URL.
+- **Table** (stdout): issue number, title, score, reasons (including who claimed it last and when), URL. Dates are in the JSON output.
 - **Summary** (stderr): how many issues were checked, how many were hidden, and the repo's merged-PR count.
 - **JSON** (`--json`, stdout): one object per issue with `number, title, url, score, reasons, assignees,
   open_prs, claim_comments[{author, created_at, url}], recent_claims, comments, created_at, updated_at`.
@@ -92,12 +93,14 @@ Some projects (e.g. Apache Airflow) do not assign issues, so the comment heurist
 
 **Exit codes:** `0` ok · `1` API or network error (e.g. repo not found) · `2` rate limited.
 If the limit hits midway, the issues already checked are still printed, with a "partial results" warning.
+GitHub's short "secondary" limit (too many requests in a few seconds) is waited out once automatically, up to 60 seconds.
 
 ### Limitations
 
 - Claim detection is an English keyword heuristic. It misses other languages and unusual phrasing
   ("dibs", "on it!"; add your own with `--claim-keyword`). It cannot tell whether a maintainer accepted or refused a claim.
-- Only the `limit×3` most recently updated matching issues are checked. Older ones never reach the timeline check.
+- Only the most recently updated matching issues are checked (100 with a token, `limit×3` without).
+  Without a token, the ranking can change with `--limit`.
 - Private forks, PRs in other repos you cannot see, and draft work outside GitHub are invisible.
 - "Last activity" uses the issue's `updated_at`, which label edits also bump.
 - Repo activity is repo-wide, not per area/maintainer.
@@ -130,8 +133,9 @@ uv sync && uv run first-issue --help
 
 ### GitHub 토큰 (선택, 권장)
 
-토큰이 없으면 GitHub가 IP당 시간당 60회만 허용합니다. 한 번 실행에 약 `2 + limit×3`회
-(기본값이면 32회)를 씁니다. 토큰이 있으면 시간당 5000회입니다.
+토큰이 없으면 GitHub가 IP당 시간당 60회만 허용하고, 한 번 실행에 약 `2 + limit×3`회
+(기본값이면 32회)를 씁니다. 토큰이 있으면 시간당 5000회이고, 매번 후보를 최대 100개
+(`limit×3`이 더 크면 그만큼) 확인하므로 `--limit`을 바꿔도 상위 결과가 달라지지 않습니다.
 
 1. GitHub → Settings → Developer settings → Personal access tokens → *Fine-grained tokens* → Generate.
 2. Repository access는 *Public repositories (read-only)*로 둡니다. **권한은 하나도 체크하지 않아도 됩니다.**
@@ -163,7 +167,7 @@ first-issue find owner/repo --include-claimed --claim-keyword "\bdibs\b"
 1. **검색 API** (1회): `repo:O/R is:issue is:open label:"…" no:assignee -linked:pr`.
    담당자가 있거나 공식으로 연결된 PR이 있는 이슈를 먼저 제외합니다.
 2. **검색 API** (1회): 최근 30일 동안 머지된 PR 수를 세서 저장소 활성도를 봅니다.
-3. **Timeline API** (후보당 1회, 최대 `limit×3`개): 댓글과 `cross-referenced` 이벤트를 가져옵니다.
+3. **Timeline API** (후보당 1회, 토큰이 있으면 최대 100개, 없으면 `limit×3`개): 댓글과 `cross-referenced` 이벤트를 가져옵니다.
    본문에서 이슈를 언급만 한 열린 PR도 여기서 잡힙니다.
 
 ### 점수 기준 (낮을수록 좋음)
@@ -192,7 +196,7 @@ Apache Airflow처럼 담당자를 지정하지 않는 프로젝트도 있어서,
 
 ### 출력
 
-- **표** (stdout): 이슈 번호, 제목, 점수, 판단 근거(마지막으로 누가 언제 작업 의사를 밝혔는지 포함), 생성일과 마지막 활동일, URL.
+- **표** (stdout): 이슈 번호, 제목, 점수, 판단 근거(마지막으로 누가 언제 작업 의사를 밝혔는지 포함), URL. 날짜는 JSON 출력에 있습니다.
 - **요약** (stderr): 확인한 이슈 수, 숨긴 이슈 수, 저장소의 최근 머지 PR 수.
 - **JSON** (`--json`, stdout): 이슈마다 `number, title, url, score, reasons, assignees,
   open_prs, claim_comments[{author, created_at, url}], recent_claims, comments, created_at, updated_at`.
@@ -200,12 +204,14 @@ Apache Airflow처럼 담당자를 지정하지 않는 프로젝트도 있어서,
 
 **종료 코드:** `0` 정상 · `1` API·네트워크 오류(예: 저장소 없음) · `2` rate limit.
 실행 도중에 rate limit에 걸려도, 그때까지 확인한 이슈는 "partial results" 경고와 함께 출력합니다.
+짧은 시간에 요청이 몰려 걸리는 GitHub의 "secondary" limit은 최대 60초까지 한 번 자동으로 기다렸다가 다시 시도합니다.
 
 ### 한계점
 
 - 작업 의사 감지는 영어 키워드 휴리스틱입니다. 다른 언어나 독특한 표현("dibs", "on it!")은 놓칩니다.
   필요하면 `--claim-keyword`로 추가하세요. 메인테이너가 그 요청을 받아들였는지 거절했는지는 판단하지 못합니다.
-- 조건에 맞는 이슈 중 최근 업데이트순 `limit×3`개만 확인합니다. 그보다 오래된 이슈는 timeline을 확인하지 않습니다.
+- 조건에 맞는 이슈 중 최근 업데이트순으로 일부만 확인합니다(토큰이 있으면 100개, 없으면 `limit×3`개).
+  토큰이 없으면 `--limit`에 따라 순위가 달라질 수 있습니다.
 - 비공개 포크, 볼 수 없는 다른 저장소의 PR, GitHub 밖에서 진행 중인 작업은 알 수 없습니다.
 - "마지막 활동"은 이슈의 `updated_at` 기준이라, 라벨만 바꿔도 갱신됩니다.
 - 저장소 활성도는 저장소 전체 기준이고, 영역별·메인테이너별로 나누지 않습니다.

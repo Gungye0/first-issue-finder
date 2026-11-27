@@ -100,10 +100,13 @@ def evaluate(
         recent = sum(now - c.created_at <= RECENT_CLAIM for c in claims)
         score += 30 * recent + 10 * (len(claims) - recent)
         latest = max(claims, key=lambda c: c.created_at)
-        ago = _plural((now - latest.created_at).days, "day")
-        reasons.append(
-            f"{_plural(len(claims), 'claim comment')} ({recent} in last 30 days; latest @{latest.author} {ago} ago)"
-        )
+        last = f"(latest @{latest.author}, {_plural((now - latest.created_at).days, 'day')} ago)"
+        if recent == len(claims):
+            reasons.append(f"{_plural(recent, 'recent claim comment')} {last}")
+        elif recent == 0:
+            reasons.append(f"{_plural(len(claims), 'old claim comment')} {last}")
+        else:
+            reasons.append(f"{_plural(len(claims), 'claim comment')}, {recent} in last 30 days {last}")
 
     if issue.comments_count:
         score += min(2 * issue.comments_count, 20)

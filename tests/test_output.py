@@ -8,7 +8,7 @@ from typer.testing import CliRunner
 
 from conftest import NOW, comment, load
 from first_issue_finder import cli
-from first_issue_finder.github import GitHubClient
+from first_issue_finder.github import GitHubClient, RateLimitError
 from first_issue_finder.scoring import evaluate
 
 runner = CliRunner()
@@ -38,8 +38,7 @@ def test_table_contains_columns(make_issue):
     console = Console(record=True, width=250)
     console.print(cli.build_table([e]))
     text = console.export_text()
-    for expected in ["#42", "Fix the thing", "50", "1 open PR linked (#7)", "https://github.com/o/r/issues/1",
-                     "2026-11-01", "2026-11-20"]:  # created / last activity
+    for expected in ["#42", "Fix the thing", "50", "1 open PR linked (#7)", "https://github.com/o/r/issues/1"]:
         assert expected in text
 
 
@@ -85,6 +84,29 @@ def test_rate_limit_mid_run_keeps_partial_results(use_transport):
     assert "partial" in result.stderr and "try again in 2 min" in result.stderr
 
 
+def test_secondary_limit_waits_and_retries(monkeypatch):
+    slept, calls = [], []
+    monkeypatch.setattr("first_issue_finder.github.time.sleep", slept.append)
+
+    def handler(request):
+        calls.append(1)
+        if len(calls) == 1:  # what GitHub really sends: 403, quota left, no retry-after
+            return httpx.Response(403, headers={"x-ratelimit-remaining": "24"},
+                                  json={"message": "You have exceeded a secondary rate limit."})
+        return httpx.Response(200, json=[])
+
+    assert GitHubClient(transport=httpx.MockTransport(handler)).timeline("o/r", 1) == []
+    assert slept == [60] and len(calls) == 2
+
+
+def test_secondary_limit_gives_up_after_one_retry(monkeypatch):
+    monkeypatch.setattr("first_issue_finder.github.time.sleep", lambda s: None)
+    blocked = httpx.Response(403, json={"message": "You have exceeded a secondary rate limit."})
+    client = GitHubClient(transport=httpx.MockTransport(lambda r: blocked))
+    with pytest.raises(RateLimitError, match="secondary"):
+        client.timeline("o/r", 1)
+
+
 def test_search_follows_pagination():
     pages = []
 
@@ -124,6 +146,32 @@ def test_rate_limit_message(use_transport):
     result = runner.invoke(cli.app, ["find", "o/r"])
     assert result.exit_code == 2
     assert "try again in 10 min" in result.output
+
+
+@pytest.mark.parametrize("token, expected", [("t", "100"), (None, "3")])
+def test_candidate_count_depends_on_token(use_transport, monkeypatch, token, expected):
+    seen = []
+
+    def handler(request):
+        if "is:pr" not in request.url.params.get("q", ""):
+            seen.append(request.url.params.get("per_page"))
+        return fake_github(request)
+
+    if token:
+        monkeypatch.setenv("GITHUB_TOKEN", token)
+    else:
+        monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    use_transport(handler)
+    runner.invoke(cli.app, ["find", "o/r", "--limit", "1"])
+    assert seen[0] == expected  # with a token the ranking must not depend on --limit
+
+
+def test_no_issues_hints_at_label(use_transport):
+    use_transport(lambda r: httpx.Response(200, json={"total_count": 0, "items": []}))
+    result = runner.invoke(cli.app, ["find", "o/r", "--label", "good-first-issue"])
+    assert result.exit_code == 0
+    assert 'No open issues labeled "good-first-issue"' in result.stderr
+    assert "--label" in result.stderr
 
 
 def test_bad_repo_argument():

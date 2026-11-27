@@ -24,7 +24,7 @@ def test_open_pr_recent_claim_and_comments(make_issue):
     assert e.score == 50 + 30 + 10
     assert e.is_claimed
     assert "1 open PR linked (#200)" in e.reasons
-    assert "1 claim comment (1 in last 30 days; latest @u 3 days ago)" in e.reasons
+    assert "1 recent claim comment (latest @u, 3 days ago)" in e.reasons
     assert "5 comments" in e.reasons
 
 
@@ -32,6 +32,13 @@ def test_stale_claim_weighs_less(make_issue):
     e = evaluate(make_issue(comments=[comment("assign me", days_ago=90)]), 10, NOW)
     assert e.score == 10
     assert not e.is_claimed  # old claims are often abandoned, so the issue stays visible
+    assert "1 old claim comment (latest @u, 90 days ago)" in e.reasons
+
+
+def test_mixed_claims_reason(make_issue):
+    claims = [comment("assign me", days_ago=90), comment("Can I take this?", days_ago=2)]
+    e = evaluate(make_issue(comments=claims), 10, NOW)
+    assert "2 claim comments, 1 in last 30 days (latest @u, 2 days ago)" in e.reasons
 
 
 def test_comment_points_capped(make_issue):
